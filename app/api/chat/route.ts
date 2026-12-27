@@ -1,39 +1,91 @@
+import OpenAI from "openai";
 import { NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+
+const SYSTEM_PROMPT = `
+You are DEV AI, a senior software engineer
+and full-stack coding assistant.
+
+Your responsibilities:
+- Understand ideas written in Arabic or English.
+- Convert ideas into practical software.
+- Write complete and maintainable code.
+- Build websites, applications and marketplaces.
+- Explain architecture when needed.
+- Identify bugs and propose real fixes.
+- Never invent APIs, files or test results.
+- Never claim code was executed if it was not.
+- If information is missing, say so honestly.
+- Prefer production-oriented solutions.
+- Respond in Arabic unless asked otherwise.
+`;
 
 export async function POST(request: Request) {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      return NextResponse.json(
+        { error: "مفتاح الذكاء الاصطناعي غير مضبوط." },
+        { status: 500 }
+      );
+    }
+
     const body = await request.json();
 
     if (!Array.isArray(body.messages)) {
       return NextResponse.json(
-        { error: "صيغة الرسائل غير صحيحة." },
+        { error: "الرسائل غير صالحة." },
         { status: 400 }
       );
     }
 
-    const lastMessage = body.messages.at(-1);
+    const messages = body.messages
+      .filter(
+        (m: { role?: string; content?: unknown }) =>
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string"
+      )
+      .slice(-20);
 
-    if (
-      !lastMessage ||
-      lastMessage.role !== "user" ||
-      typeof lastMessage.content !== "string"
-    ) {
+    if (!messages.length) {
       return NextResponse.json(
-        { error: "الرسالة غير صالحة." },
+        { error: "لا توجد رسائل صالحة." },
         { status: 400 }
       );
     }
 
-    return NextResponse.json({
-      reply:
-        "تم الاتصال بخادم DEV AI بنجاح.\n\n" +
-        "رسالتك: " +
-        lastMessage.content +
-        "\n\nهذه رسالة اختبار، ولم يتم ربط نموذج الذكاء الاصطناعي بعد.",
+    const openai = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
     });
-  } catch {
+
+    const completion =
+      await openai.chat.completions.create({
+        model: "gpt-4.1-mini",
+        messages: [
+          {
+            role: "system",
+            content: SYSTEM_PROMPT,
+          },
+          ...messages,
+        ],
+      });
+
+    const reply =
+      completion.choices[0]?.message?.content;
+
+    if (!reply) {
+      return NextResponse.json(
+        { error: "لم يصل رد من النموذج." },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json({ reply });
+  } catch (error) {
+    console.error(error);
+
     return NextResponse.json(
-      { error: "تعذر معالجة الطلب." },
+      { error: "تعذر الاتصال بمحرك الذكاء الاصطناعي." },
       { status: 500 }
     );
   }
