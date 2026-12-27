@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 
-type ImagePartInput = {
+type MediaPartInput = {
   base64: string;
   mimeType: string;
 };
@@ -9,14 +9,19 @@ type ImagePartInput = {
 type ChatMessage = {
   role: "user" | "assistant";
   content: string;
-  images?: ImagePartInput[];
+  images?: MediaPartInput[];
+  audio?: MediaPartInput;
 };
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
-const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
+function stripBase64Prefix(value: string) {
+  return value.includes(",") ? value.split(",")[1] : value;
+}
 
 export async function POST(req: Request) {
   try {
@@ -52,18 +57,23 @@ export async function POST(req: Request) {
       if (Array.isArray(msg.images)) {
         for (const img of msg.images) {
           if (img?.base64 && img?.mimeType) {
-            const cleanBase64 = img.base64.includes(",")
-              ? img.base64.split(",")[1]
-              : img.base64;
-
             parts.push({
               inlineData: {
-                data: cleanBase64,
+                data: stripBase64Prefix(img.base64),
                 mimeType: img.mimeType,
               },
             });
           }
         }
+      }
+
+      if (msg.audio?.base64 && msg.audio?.mimeType) {
+        parts.push({
+          inlineData: {
+            data: stripBase64Prefix(msg.audio.base64),
+            mimeType: msg.audio.mimeType,
+          },
+        });
       }
 
       if (parts.length === 0) {
@@ -81,7 +91,7 @@ export async function POST(req: Request) {
       contents,
       config: {
         systemInstruction:
-          "أنت DEV AI، مساعد ذكي لهندسة البرمجيات. أجب بوضوح واختصار وبلغة المستخدم.",
+          "أنت DEV AI، مساعد ذكي لهندسة البرمجيات والبحث القانوني. أجب بوضوح واختصار وبلغة المستخدم.",
       },
     });
 
