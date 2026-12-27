@@ -1,92 +1,89 @@
-import OpenAI from "openai";
 import { NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
 
-export const runtime = "nodejs";
+const MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"];
 
-const SYSTEM_PROMPT = `
-You are DEV AI, a senior software engineer
-and full-stack coding assistant.
+function needsSearch(prompt = "") {
+  return /(اليوم|الآن|آخر|سعر|نتيجة|أخبار|إصدار|2025|2026|2027|موعد)/i.test(prompt);
+}
 
-Your responsibilities:
-- Understand ideas written in Arabic or English.
-- Convert ideas into practical software.
-- Write complete and maintainable code.
-- Build websites, applications and marketplaces.
-- Explain architecture when needed.
-- Identify bugs and propose real fixes.
-- Never invent APIs, files or test results.
-- Never claim code was executed if it was not.
-- If information is missing, say so honestly.
-- Prefer production-oriented solutions.
-- Respond in Arabic unless asked otherwise.
-`;
+async function quickSearch(query: string) {
+  const url = process.env.SEARCH_API_URL;
+  const key = process.env.SEARCH_API_KEY;
+  if (!url || !key) return "";
 
-export async function POST(request: Request) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    if (!process.env.OPENAI_API_KEY) {
-      return NextResponse.json(
-        { error: "مفتاح الذكاء الاصطناعي غير مضبوط." },
-        { status: 500 }
-      );
-    }
-
-    const body = await request.json();
-
-    if (!Array.isArray(body.messages)) {
-      return NextResponse.json(
-        { error: "الرسائل غير صالحة." },
-        { status: 400 }
-      );
-    }
-
-    const messages = body.messages
-      .filter(
-        (m: { role?: string; content?: unknown }) =>
-          (m.role === "user" || m.role === "assistant") &&
-          typeof m.content === "string"
-      )
-      .slice(-20);
-
-    if (!messages.length) {
-      return NextResponse.json(
-        { error: "لا توجد رسائل صالحة." },
-        { status: 400 }
-      );
-    }
-
-    const openai = new OpenAI({
-      apiKey: process.env.OPENAI_API_KEY,
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ query, max_results: 4 }),
+      signal: controller.signal,
     });
+    if (!res.ok) return "";
+    const data = await res.json();
+    return (data.results || [])
+      .map((r: { title?: string; content?: string }, i: number) => `[${i + 1}] ${r.title}: ${r.content}`)
+      .join("\n");
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-    const completion =
-      await openai.chat.completions.create({
-        model: "gpt-4.1-mini",
-        messages: [
-          {
-            role: "system",
-            content: SYSTEM_PROMPT,
-          },
-          ...messages,
-        ],
-      });
-
-    const reply =
-      completion.choices[0]?.message?.content;
-
-    if (!reply) {
-      return NextResponse.json(
-        { error: "لم يصل رد من النموذج." },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({ reply });
-  } catch (error) {
-    console.error(error);
-
+export async function POST(req: Request) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
     return NextResponse.json(
-      { error: "تعذر الاتصال بمحرك الذكاء الاصطناعي." },
+      { error: "أضف GEMINI_API_KEY في إعدادات Vercel ثم أعد النشر." },
       { status: 500 }
     );
   }
+
+  const body = await req.json().catch(() => ({}));
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  if (!messages.length) {
+    return NextResponse.json({ error: "messages مطلوبة" }, { status: 400 });
+  }
+
+  const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+  const searchContext = needsSearch(lastUser) ? await quickSearch(lastUser) : "";
+
+  const contents = messages.map((m: { role: string; content: string }) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: m.content }],
+  }));
+
+  if (searchContext) {
+    contents.push({
+      role: "user",
+      parts: [{ text: `نتائج بحث سريعة:\n${searchContext}` }],
+    });
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  let reply = "";
+  let usedModel = MODELS[0];
+
+  for (const model of MODELS) {
+    usedModel = model;
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction:
+            "أنت مساعد برمجي وبحثي عملي. أجب مباشرة وقدم كوداً قابلاً للتنفيذ أولاً، واذكر حدود المعلومة بوضوح عند الحاجة.",
+        },
+      });
+      reply = res.text || "";
+      if (reply.trim().length > 10) break;
+    } catch {
+      continue;
+    }
+  }
+
+  return NextResponse.json({ model: usedModel, usedSearch: Boolean(searchContext), reply });
 }
