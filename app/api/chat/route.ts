@@ -1,73 +1,52 @@
-import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+تفضل الكود المحدث لملف `route.ts` للتعامل مع استقبال الصور أو الملفات وإرسالها إلى نموذج Gemini (باستخدام مكتبة `@google/genai` الحديثة):
 
-type ChatMessage = {
-  role: "user" | "assistant";
-  content: string;
-};
+```typescript
+import { GoogleGenAI } from '@google/genai';
+import { NextResponse } from 'node_server'; // أو الإطار الذي تستخدمه مثل Next.js
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-});
-
-// يقرأ النموذج من متغيرات البيئة في Vercel، وإذا لم تضعه يستخدم هذا الافتراضي
-const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+// تهيئة الـ SDK (تأكد من وجود GEMINI_API_KEY في ملف البيئة .env)
+const ai = new GoogleGenAI();
 
 export async function POST(req: Request) {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json(
-        { error: "GEMINI_API_KEY غير مضبوط في متغيرات البيئة." },
-        { status: 500 }
-      );
+    const formData = await req.formData();
+    const prompt = formData.get('prompt') as string || "صف هذه الصورة أو الملف";
+    const file = formData.get('file') as File | null;
+
+    let contents: any = [prompt];
+
+    // إذا تم إرسال ملف/صورة مع الطلب
+    if (file) {
+      const bytes = await file.arrayBuffer();
+      const buffer = Buffer.from(bytes);
+      
+      // تحويل الملف إلى تنسيق الجزء الداخلي لـ Gemini (InlineData)
+      const filePart = {
+        inlineData: {
+          data: buffer.toString("base64"),
+          mimeType: file.type,
+        },
+      };
+
+      contents = [prompt, filePart];
     }
 
-    const body = await req.json();
-    const messages = Array.isArray(body?.messages)
-      ? (body.messages as ChatMessage[])
-      : [];
-
-    if (messages.length === 0) {
-      return NextResponse.json(
-        { error: "لم يتم إرسال أي رسائل." },
-        { status: 400 }
-      );
-    }
-
-    const contents = messages.map((msg) => ({
-      role: msg.role === "assistant" ? "model" : "user",
-      parts: [{ text: msg.content }],
-    }));
-
+    // استدعاء نموذج Gemini (مثلاً gemini-2.5-flash للصور والنصوص)
     const response = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents,
-      config: {
-        systemInstruction:
-          "أنت DEV AI، مساعد ذكي لهندسة البرمجيات. أجب بوضوح واختصار وبلغة المستخدم.",
-      },
+      model: 'gemini-2.5-flash',
+      contents: contents,
     });
 
-    const reply = response.text?.trim();
+    return NextResponse.json({ success: true, text: response.text });
 
-    if (!reply) {
-      return NextResponse.json(
-        { error: "لم يرجع النموذج نصاً." },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({ reply });
-  } catch (error) {
-    console.error("API /api/chat error:", error);
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "حدث خطأ غير متوقع في الخادم.",
-      },
-      { status: 500 }
-    );
+  } catch (error: any) {
+    console.error("Gemini API Error:", error);
+    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }
+```
+
+**ملاحظات سريعة:**
+1. يستخدم الكود `FormData` لاستقبال النصوص والملفات معاً في نفس الطلب.
+2. يتم تحويل الملف إلى `Base64` وإرساله كـ `inlineData` لنموذج `gemini-2.5-flash` (وهو النموذج الموصى به للوسائط المتعددة).
+3. تأكد من تثبيت الحزمة الحديثة: `npm install @google/genai`.
