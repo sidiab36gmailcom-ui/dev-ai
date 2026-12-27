@@ -2,18 +2,19 @@
   "name": "dev-ai",
   "version": "1.0.0",
   "private": true,
-  "description": "Personal AI Software Engineering Agent",
+  "description": "Personal AI Software Engineering",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start"
   },
-"dependencies": {
-  "next": "15.5.7",
-  "react": "19.1.1",
-  "react-dom": "19.1.1",
-  "openai": "^5.0.0"
-},
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "next": "15.5.7",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "openai": "^5.0.0"
+  },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
