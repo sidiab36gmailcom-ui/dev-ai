@@ -10,6 +10,9 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
+// يقرأ النموذج من متغيرات البيئة في Vercel، وإذا لم تضعه يستخدم هذا الافتراضي
+const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
 export async function POST(req: Request) {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -37,7 +40,7 @@ export async function POST(req: Request) {
     }));
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: MODEL_NAME,
       contents,
       config: {
         systemInstruction:
