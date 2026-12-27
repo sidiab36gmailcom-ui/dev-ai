@@ -2,59 +2,82 @@
 
 import { useState } from "react";
 
-export default function Home() {
-  const [message, setMessage] = useState("");
+type Msg = { role: "user" | "assistant"; content: string; meta?: string };
+
+export default function HomePage() {
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || loading) return;
+
+    const next: Msg[] = [...messages, { role: "user", content: text }];
+    setMessages(next);
+    setInput("");
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "فشل الطلب");
+
+      setMessages([
+        ...next,
+        {
+          role: "assistant",
+          content: data.reply || "لا يوجد رد.",
+          meta: `النموذج: ${data.model} | بحث: ${data.usedSearch ? "نعم" : "لا"}`,
+        },
+      ]);
+    } catch (err) {
+      setMessages([
+        ...next,
+        { role: "assistant", content: `خطأ: ${(err as Error).message}` },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
-    <main style={{
-      minHeight: "100vh",
-      background: "#0b0f19",
-      color: "white",
-      padding: "40px 20px",
-      fontFamily: "Arial",
-      direction: "rtl"
-    }}>
-      <h1 style={{ textAlign: "center", fontSize: 36 }}>
-        DEV AI
-      </h1>
-
-      <p style={{ textAlign: "center", color: "#aaa" }}>
-        مساعدك الذكي لتطوير البرمجيات
-      </p>
-
-      <div style={{
-        maxWidth: 700,
-        margin: "60px auto",
-        display: "flex",
-        gap: 10
-      }}>
-        <input
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          placeholder="اكتب فكرة مشروعك هنا..."
-          style={{
-            flex: 1,
-            padding: 16,
-            borderRadius: 10,
-            border: "1px solid #444",
-            background: "#171e2d",
-            color: "white"
-          }}
-        />
-
-        <button
-          onClick={() => alert("مرحباً بك في DEV AI")}
-          style={{
-            padding: "12px 24px",
-            borderRadius: 10,
-            background: "#2563eb",
-            color: "white",
-            border: 0
-          }}
-        >
-          إرسال
-        </button>
+    <main dir="rtl" className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      <div className="flex-1 max-w-3xl w-full mx-auto p-4 space-y-3 overflow-y-auto">
+        {messages.map((m, i) => (
+          <div
+            key={i}
+            className={`p-3 rounded-lg whitespace-pre-wrap ${
+              m.role === "user" ? "bg-blue-700 self-end" : "bg-slate-900 border border-slate-800"
+            }`}
+          >
+            {m.meta && <div className="text-xs text-slate-400 mb-1">{m.meta}</div>}
+            <div>{m.content}</div>
+          </div>
+        ))}
       </div>
+
+      <form onSubmit={onSubmit} className="border-t border-slate-800 p-3 bg-slate-900">
+        <div className="max-w-3xl mx-auto flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="اكتب سؤالك البرمجي أو البحثي..."
+            className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 outline-none"
+          />
+          <button
+            disabled={loading}
+            className="px-4 py-2 rounded-lg bg-blue-600 disabled:opacity-50 font-semibold"
+          >
+            {loading ? "..." : "إرسال"}
+          </button>
+        </div>
+      </form>
     </main>
   );
 }
