@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 
-const apiKey = process.env.GEMINI_API_KEY;
-const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
-
 export async function POST(req: NextRequest) {
   try {
-    if (!apiKey || !ai) {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
       return NextResponse.json(
         { error: "متغير البيئة GEMINI_API_KEY غير مضبوط في Render." },
         { status: 500 }
       );
     }
 
+    const ai = new GoogleGenAI({ apiKey });
     const body = await req.json().catch(() => ({}));
     const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
 
@@ -60,10 +59,15 @@ export async function POST(req: NextRequest) {
 
     const text = response.text ?? "";
     return NextResponse.json({ reply: text, text, message: text });
-  } catch (error) {
+  } catch (error: unknown) {
+    const err = error as { message?: string; status?: number };
     console.error("Chat API error:", error);
     return NextResponse.json(
-      { error: "حدث خطأ أثناء الاتصال بواجهة Gemini." },
+      {
+        error: "حدث خطأ أثناء الاتصال بواجهة Gemini.",
+        details: err?.message || "Unknown Gemini error",
+        status: err?.status ?? 500,
+      },
       { status: 500 }
     );
   }
