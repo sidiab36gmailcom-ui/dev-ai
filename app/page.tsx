@@ -10,8 +10,11 @@ interface ChatMessage {
   timestamp: string;
 }
 
+const STORAGE_KEY = "v_aiweb_chat_messages_v1";
+
 export default function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -26,6 +29,33 @@ export default function Home() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // تحميل الرسائل المحفوظة عند فتح الصفحة (يبقى حتى بعد ساعات)
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setMessages(parsed);
+        }
+      }
+    } catch {
+      // تجاهل أخطاء التخزين المحلي
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // حفظ الرسائل تلقائياً عند كل تحديث
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+    } catch {
+      // تجاهل امتلاء التخزين
+    }
+  }, [messages, hydrated]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -51,6 +81,16 @@ export default function Home() {
     if (file) setAttachment(file);
     setMenuOpen(false);
     e.target.value = "";
+  };
+
+  const handleClearChat = () => {
+    setMessages([]);
+    setError(null);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // تجاهل
+    }
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -86,19 +126,25 @@ export default function Home() {
 
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-App": "v-aiweb",
+        },
         body: JSON.stringify({
           message: userMsg.content,
           attachmentName: fileToSend?.name ?? null,
           attachmentBase64,
           attachmentMime,
-          history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+          history: nextHistory.map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
         }),
       });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || `HTTP ${res.status}`);
+        throw new Error(errData?.error || errData?.details || `HTTP ${res.status}`);
       }
 
       const data = await res.json();
@@ -114,7 +160,9 @@ export default function Home() {
         },
       ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "تعذر الحصول على رد من الخادم.");
+      setError(
+        err instanceof Error ? err.message : "تعذر الحصول على رد من الخادم."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -125,11 +173,15 @@ export default function Home() {
     setError(null);
     try {
       const audioBase64 = await fileToBase64(blob);
-      const cleanMime = (blob.type || "audio/mp4").split(";")[0].trim() || "audio/mp4";
+      const cleanMime =
+        (blob.type || "audio/mp4").split(";")[0].trim() || "audio/mp4";
 
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-App": "v-aiweb",
+        },
         body: JSON.stringify({
           mode: "transcribe",
           audioBase64,
@@ -146,10 +198,14 @@ export default function Home() {
       if (transcript) {
         setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       } else {
-        setError("لم يرجع السيرفر نصاً. تحقق من GEMINI_API_KEY في Render.");
+        setError(
+          "لم يرجع السيرفر نصاً. تحقق من GEMINI_API_KEY في Render."
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "تعذر تفريغ الصوت إلى نص.");
+      setError(
+        err instanceof Error ? err.message : "تعذر تفريغ الصوت إلى نص."
+      );
     } finally {
       setIsTranscribing(false);
     }
@@ -165,7 +221,10 @@ export default function Home() {
     }
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      if (
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder === "undefined"
+      ) {
         setError("المتصفح لا يدعم تسجيل الصوت.");
         return;
       }
@@ -215,7 +274,45 @@ export default function Home() {
         position: "relative",
       }}
     >
-      <input ref={imageInputRef} type="file" accept="image/*" onChange={handlePickFile} style={{ display: "none" }} />
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "10px 14px",
+          backgroundColor: "#111b21",
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          fontSize: "14px",
+          flexShrink: 0,
+        }}
+      >
+        <span style={{ fontWeight: 700 }}>Gemini Chat</span>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={handleClearChat}
+            style={{
+              background: "#202c33",
+              color: "#fca5a5",
+              border: "1px solid rgba(255,255,255,0.12)",
+              borderRadius: "9999px",
+              padding: "4px 12px",
+              fontSize: "12px",
+              cursor: "pointer",
+            }}
+          >
+            مسح المحادثة
+          </button>
+        )}
+      </div>
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePickFile}
+        style={{ display: "none" }}
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -264,12 +361,21 @@ export default function Home() {
               }}
             >
               {msg.attachmentName && (
-                <div style={{ fontSize: "12px", opacity: 0.9, marginBottom: "4px" }}>
+                <div
+                  style={{ fontSize: "12px", opacity: 0.9, marginBottom: "4px" }}
+                >
                   {msg.attachmentName}
                 </div>
               )}
               {msg.content && <div dir="auto">{msg.content}</div>}
-              <div style={{ fontSize: "10px", opacity: 0.65, textAlign: "right", marginTop: "4px" }}>
+              <div
+                style={{
+                  fontSize: "10px",
+                  opacity: 0.65,
+                  textAlign: "right",
+                  marginTop: "4px",
+                }}
+              >
                 {msg.timestamp}
               </div>
             </div>
@@ -277,7 +383,9 @@ export default function Home() {
         ))}
 
         {(isLoading || isTranscribing) && (
-          <div style={{ fontSize: "13px", color: "#8696a0", paddingInline: "6px" }}>
+          <div
+            style={{ fontSize: "13px", color: "#8696a0", paddingInline: "6px" }}
+          >
             {isTranscribing ? "جاري تحويل الصوت إلى نص..." : "..."}
           </div>
         )}
@@ -312,7 +420,13 @@ export default function Home() {
             fontSize: "13px",
           }}
         >
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
             {attachment.name}
           </span>
           <button
@@ -353,21 +467,48 @@ export default function Home() {
           <button
             type="button"
             onClick={() => imageInputRef.current?.click()}
-            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#fff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
           >
             رفع الصور
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#fff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
           >
             رفع الملفات
           </button>
           <button
             type="button"
             onClick={() => cameraInputRef.current?.click()}
-            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#fff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
           >
             الكاميرا
           </button>
@@ -440,7 +581,10 @@ export default function Home() {
             border: "none",
             cursor: "pointer",
             flexShrink: 0,
-            opacity: isLoading || isTranscribing || (!input.trim() && !attachment) ? 0.55 : 1,
+            opacity:
+              isLoading || isTranscribing || (!input.trim() && !attachment)
+                ? 0.55
+                : 1,
           }}
         >
           إرسال
