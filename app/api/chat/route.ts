@@ -14,16 +14,37 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const messages = Array.isArray(body?.messages) ? body.messages : [];
-    const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+    const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
+
+    const fallbackText = [
+      body?.prompt,
+      body?.message,
+      body?.text,
+      body?.input,
+      body?.content,
+    ].find((v) => typeof v === "string" && v.trim().length > 0);
 
     const contents =
-      messages.length > 0
-        ? messages.map((msg: { role?: string; content?: unknown }) => ({
-            role: msg.role === "assistant" ? "model" : "user",
-            parts: [{ text: String(msg.content ?? "") }],
-          }))
-        : prompt;
+      rawMessages.length > 0
+        ? rawMessages
+            .map((msg: { role?: string; content?: unknown; text?: unknown; parts?: Array<{ text?: string }> }) => {
+              const text =
+                typeof msg?.content === "string"
+                  ? msg.content
+                  : typeof msg?.text === "string"
+                    ? msg.text
+                    : Array.isArray(msg?.parts)
+                      ? msg.parts.map((p) => p?.text ?? "").join("")
+                      : "";
+              return {
+                role: msg?.role === "assistant" || msg?.role === "model" ? "model" : "user",
+                parts: [{ text: text.trim() }],
+              };
+            })
+            .filter((m: { parts: Array<{ text: string }> }) => m.parts[0].text.length > 0)
+        : fallbackText
+          ? fallbackText.trim()
+          : "";
 
     if (!contents || (Array.isArray(contents) && contents.length === 0)) {
       return NextResponse.json(
@@ -38,7 +59,7 @@ export async function POST(req: NextRequest) {
     });
 
     const text = response.text ?? "";
-    return NextResponse.json({ reply: text, text });
+    return NextResponse.json({ reply: text, text, message: text });
   } catch (error) {
     console.error("Chat API error:", error);
     return NextResponse.json(
