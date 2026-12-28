@@ -18,6 +18,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,13 +35,12 @@ export default function Home() {
 
   const clearAttachment = () => {
     setAttachment(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
   };
 
-  const handleSend = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     const trimmed = input.trim();
     if ((!trimmed && !attachment) || isLoading) return;
 
@@ -92,71 +92,72 @@ export default function Home() {
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch {
-      setError("تعذر الحصول على رد من الخادم. تحقق من route.ts ومتغيرات البيئة في Render.");
+      setError("تعذر الحصول على رد من الخادم.");
     } finally {
       setIsLoading(false);
     }
   };
 
-  const canSend = (input.trim().length > 0 || attachment !== null) && !isLoading;
+  const hasContent = input.trim().length > 0 || attachment !== null;
 
   return (
-    <div className="flex flex-col h-screen bg-[#0b141a] text-gray-100">
+    <div
+      dir="ltr"
+      className="flex flex-col h-[100dvh] w-full overflow-hidden bg-[#0b141a] text-[#e9edef]"
+    >
       {/* Header */}
-      <header className="flex items-center gap-3 px-4 py-3 bg-[#202c33] border-b border-white/10 shrink-0">
-        <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-500 via-purple-500 to-cyan-400 flex items-center justify-center text-white font-semibold text-sm">
+      <header className="flex items-center gap-3 px-3 py-2.5 bg-[#111b21] border-b border-white/10 shrink-0">
+        <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#00a884] via-sky-500 to-indigo-500 flex items-center justify-center text-white font-semibold text-xs">
           AI
         </div>
-        <div className="flex flex-col">
-          <h1 className="text-base font-medium leading-tight">المساعد الذكي</h1>
-          <span className="text-xs text-emerald-400">
-            {isLoading ? "يكتب الآن..." : "متصل"}
+        <div className="flex flex-col min-w-0">
+          <span className="text-[15px] font-medium text-white truncate">
+            Meta AI
+          </span>
+          <span className="text-[11px] text-[#00a884]">
+            {isLoading ? "typing..." : "online"}
           </span>
         </div>
       </header>
 
-      {/* Messages */}
-      <main className="flex-1 overflow-y-auto px-4 py-6 pb-28 space-y-3">
-        {messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-center text-gray-400">
-            <div className="w-16 h-16 mb-4 rounded-full bg-gradient-to-tr from-blue-500 via-purple-500 to-cyan-400 opacity-90" />
-            <p className="text-lg font-medium text-gray-200">ابدأ محادثة جديدة</p>
-            <p className="text-sm mt-1">اكتب رسالتك أو أرفق ملفاً من الشريط بالأسفل.</p>
-          </div>
-        ) : (
-          messages.map((msg) => (
+      {/* Messages area */}
+      <main className="flex-1 overflow-y-auto px-3 py-4 space-y-2.5">
+        {messages.map((msg) => (
+          <div
+            key={msg.id}
+            className={`flex ${
+              msg.role === "user" ? "justify-end" : "justify-start"
+            }`}
+          >
             <div
-              key={msg.id}
-              className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+              className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-sm shadow ${
+                msg.role === "user"
+                  ? "bg-[#005c4b] text-white rounded-br-sm"
+                  : "bg-[#202c33] text-[#e9edef] rounded-bl-sm"
+              }`}
             >
-              <div
-                className={`max-w-[80%] rounded-2xl px-4 py-2.5 shadow-sm ${
-                  msg.role === "user"
-                    ? "bg-[#005c4b] text-white rounded-br-sm"
-                    : "bg-[#202c33] text-gray-100 rounded-bl-sm"
-                }`}
-              >
-                {msg.attachmentName && (
-                  <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-black/20 px-2.5 py-1.5 text-xs text-emerald-200">
-                    <span>📎</span>
-                    <span className="truncate">{msg.attachmentName}</span>
-                  </div>
-                )}
-                {msg.content && (
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                    {msg.content}
-                  </p>
-                )}
-                <div className="mt-1 text-right text-[10px] text-white/60">
-                  {msg.timestamp}
+              {msg.attachmentName && (
+                <div className="mb-1 text-xs text-emerald-200 truncate">
+                  📎 {msg.attachmentName}
                 </div>
+              )}
+              {msg.content && (
+                <p
+                  dir="auto"
+                  className="whitespace-pre-wrap break-words leading-relaxed"
+                >
+                  {msg.content}
+                </p>
+              )}
+              <div className="mt-1 text-right text-[10px] text-white/60">
+                {msg.timestamp}
               </div>
             </div>
-          ))
-        )}
+          </div>
+        ))}
 
         {error && (
-          <div className="mx-auto max-w-xl rounded-xl bg-red-950/70 border border-red-500/40 px-4 py-2.5 text-xs text-red-200 text-center">
+          <div className="mx-auto max-w-md rounded-xl bg-red-950/70 border border-red-500/40 px-3 py-2 text-xs text-red-200 text-center">
             {error}
           </div>
         )}
@@ -164,75 +165,103 @@ export default function Home() {
         <div ref={messagesEndRef} />
       </main>
 
-      {/* Fixed Bottom Pill Bar */}
-      <div className="fixed bottom-0 left-0 right-0 px-4 pb-5 pt-2 bg-gradient-to-t from-[#0b141a] via-[#0b141a]/95 to-transparent">
-        <div className="mx-auto max-w-3xl">
-          {attachment && (
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-[#202c33] px-3 py-1.5 text-xs text-gray-200 border border-white/10">
-              <span>📎</span>
-              <span className="max-w-[220px] truncate">{attachment.name}</span>
-              <button
-                type="button"
-                onClick={clearAttachment}
-                aria-label="إزالة المرفق"
-                className="ml-1 text-gray-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-
-          <form
-            onSubmit={handleSend}
-            className="flex items-center gap-2 rounded-full bg-[#202c33] px-2 py-2 border border-white/10 shadow-lg"
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.pdf,.txt,.doc,.docx"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-
+      {/* Bottom Composer Bar (WhatsApp / Meta AI style) */}
+      <div
+        className="shrink-0 w-full bg-[#0b141a] px-2 pt-1.5"
+        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+      >
+        {attachment && (
+          <div className="mb-1.5 mx-1 inline-flex items-center gap-2 rounded-full bg-[#202c33] px-3 py-1 text-xs text-gray-200 border border-white/10">
+            <span className="max-w-[220px] truncate">{attachment.name}</span>
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="إرفاق ملف"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-white/10 hover:text-white text-2xl leading-none"
+              onClick={clearAttachment}
+              aria-label="Remove attachment"
+              className="text-gray-400 hover:text-white"
             >
-              +
+              ✕
             </button>
+          </div>
+        )}
 
+        <form
+          onSubmit={handleSend}
+          className="flex items-center gap-2 w-full"
+        >
+          {/* Hidden file & camera inputs */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+
+          {/* + button */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#aebac1] hover:bg-white/10 active:scale-95 transition"
+          >
+            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path strokeLinecap="round" d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+
+          {/* Rounded pill input with camera icon */}
+          <div className="flex flex-1 items-center rounded-full bg-[#202c33] px-3.5 h-11 border border-white/5 min-w-0">
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="اكتب رسالة..."
               dir="auto"
-              className="flex-1 bg-transparent px-2 text-sm text-white placeholder-gray-400 focus:outline-none"
+              aria-label="Message"
+              className="flex-1 min-w-0 bg-transparent text-[15px] text-white focus:outline-none"
             />
-
             <button
-              type="submit"
-              disabled={!canSend}
-              aria-label="إرسال"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
-                canSend
-                  ? "bg-[#00a884] text-[#0b141a] hover:bg-[#06cf9c]"
-                  : "bg-white/10 text-gray-500 cursor-not-allowed"
-              }`}
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              aria-label="Camera"
+              className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#aebac1] hover:text-white transition"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                className="h-5 w-5"
-              >
-                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.9">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 8h2.5l1.5-2h8l1.5 2H20a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2v-8a2 2 0 012-2z"
+                />
+                <circle cx="12" cy="14" r="3.2" />
               </svg>
             </button>
-          </form>
-        </div>
+          </div>
+
+          {/* Green circular action button (Send if text/attachment, Mic icon otherwise) */}
+          <button
+            type={hasContent ? "submit" : "button"}
+            disabled={isLoading}
+            onClick={!hasContent ? () => fileInputRef.current?.click() : undefined}
+            aria-label={hasContent ? "Send" : "Voice"}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00a884] text-[#0b141a] hover:bg-[#06cf9c] active:scale-95 transition disabled:opacity-50"
+          >
+            {hasContent ? (
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
+                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
+                <path d="M12 14a3 3 0 003-3V6a3 3 0 00-6 0v5a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.92V21h2v-3.08A7 7 0 0019 11h-2z" />
+              </svg>
+            )}
+          </button>
+        </form>
       </div>
     </div>
   );
