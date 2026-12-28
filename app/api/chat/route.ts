@@ -7,22 +7,44 @@ interface IncomingMessage {
   content: string;
 }
 
-interface ChatRequestBody {
-  mode?: "text" | "image";
-  provider?: Provider;
-  model?: string;
-  messages?: IncomingMessage[];
-  prompt?: string;
+function pickString(
+  obj: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  return undefined;
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as ChatRequestBody;
-    const messages = Array.isArray(body.messages) ? body.messages : [];
-    const lastUserMessage =
-      body.prompt?.trim() ||
+    const body = (await req.json()) as Record<string, unknown>;
+
+    const rawMessages = Array.isArray(body.messages)
+      ? (body.messages as IncomingMessage[])
+      : Array.isArray(body.history)
+      ? (body.history as IncomingMessage[])
+      : [];
+
+    const messages: IncomingMessage[] = rawMessages
+      .filter(
+        (m): m is IncomingMessage =>
+          Boolean(m) &&
+          typeof m.content === "string" &&
+          (m.role === "user" || m.role === "assistant")
+      )
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const candidateText =
+      pickString(body, ["prompt", "message", "text", "input", "content"]) ||
       [...messages].reverse().find((m) => m.role === "user")?.content?.trim() ||
       "";
+
+    const lastUserMessage = candidateText.trim();
 
     if (!lastUserMessage) {
       return NextResponse.json(
@@ -31,18 +53,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const mode = typeof body.mode === "string" ? body.mode : undefined;
+    const rawProvider =
+      typeof body.provider === "string" ? body.provider.toLowerCase() : undefined;
+
     const provider: Provider =
-      body.provider || (body.mode === "image" ? "fal" : "gemini");
+      rawProvider === "fal" || rawProvider === "openai" || rawProvider === "gemini"
+        ? rawProvider
+        : mode === "image"
+        ? "fal"
+        : "gemini";
+
+    const model = pickString(body, ["model", "modelId"]);
 
     if (provider === "fal") {
-      return await handleFalImage(lastUserMessage, body.model);
+      return await handleFalImage(lastUserMessage, model);
     }
 
     if (provider === "openai") {
-      return await handleOpenAI(messages, lastUserMessage, body.model);
+      return await handleOpenAI(messages, lastUserMessage, model);
     }
 
-    return await handleGemini(messages, lastUserMessage, body.model);
+    return await handleGemini(messages, lastUserMessage, model);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "حدث خطأ غير متوقع في الخادم.";
@@ -96,7 +128,7 @@ async function handleGemini(
       ?.map((p: { text?: string }) => p.text || "")
       .join("") || "";
 
-  return NextResponse.json({ provider: "gemini", reply });
+  return NextResponse.json({ provider: "gemini", reply, text: reply });
 }
 
 async function handleOpenAI(
@@ -138,7 +170,7 @@ async function handleOpenAI(
   }
 
   const reply = data?.choices?.[0]?.message?.content || "";
-  return NextResponse.json({ provider: "openai", reply });
+  return NextResponse.json({ provider: "openai", reply, text: reply });
 }
 
 async function handleFalImage(prompt: string, model?: string) {
