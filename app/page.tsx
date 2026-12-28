@@ -22,7 +22,7 @@ interface ChatSession {
   messages: Message[];
 }
 
-const STORAGE_KEY = "dev_ai_chats_v1";
+const STORAGE_KEY = "dev_ai_unified_chats_v1";
 
 function getCurrentTime() {
   return new Date().toLocaleTimeString("ar-MA", {
@@ -42,14 +42,14 @@ function createWelcomeChat(): ChatSession {
         id: "welcome",
         role: "assistant",
         content:
-          "مرحباً! أنا DEV AI، مساعدك الذكي لهندسة البرمجيات. اكتب رسالتك، أو اضغط على زر (+) لرفع صورة أو ملف، أو استخدم الميكروفون للتحدث وسأحوّل كلامك إلى نص وأرد عليك.",
+          "مرحباً! أنا DEV AI، مساعدك الذكي. اكتب سؤالك، أو اضغط على (+) لإرفاق ملف أو صورة، أو استخدم الميكروفون لتحويل كلامك إلى نص.",
         time: getCurrentTime(),
       },
     ],
   };
 }
 
-export default function DevAiWhatsAppStyle() {
+export default function UnifiedDevAi() {
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [activeChatId, setActiveChatId] = useState<string>("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -66,7 +66,7 @@ export default function DevAiWhatsAppStyle() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
 
-  // تحميل المحادثات المحفوظة عند فتح التطبيق
+  // تحميل المحادثات المحفوظة
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -86,7 +86,7 @@ export default function DevAiWhatsAppStyle() {
     setActiveChatId(initial.id);
   }, []);
 
-  // حفظ المحادثات تلقائياً عند أي تغيير
+  // حفظ المحادثات تلقائياً
   useEffect(() => {
     if (chats.length > 0) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
@@ -139,7 +139,6 @@ export default function DevAiWhatsAppStyle() {
     e.target.value = "";
   };
 
-  // إرسال رسالة نصية إلى المحادثة والاتصال بالـ API
   const sendMessageText = async (
     textToSend: string,
     attachmentsToSend: Attachment[] = []
@@ -157,7 +156,6 @@ export default function DevAiWhatsAppStyle() {
         attachmentsToSend.length > 0 ? [...attachmentsToSend] : undefined,
     };
 
-    // تحديث المحادثة بعنوان أول رسالة إن كانت جديدة
     setChats((prev) =>
       prev.map((c) => {
         if (c.id !== activeChat.id) return c;
@@ -189,7 +187,7 @@ export default function DevAiWhatsAppStyle() {
       });
 
       let replyText =
-        "تم تجهيز الواجهة بنجاح، تأكد من وجود مسار /api/chat ومفتاح GEMINI_API_KEY في Vercel.";
+        "تم استلام رسالتك. تأكد من ضبط مسار API في الخلفية لاسترجاع الرد الفعلي.";
       if (res.ok) {
         const data = await res.json();
         replyText = data.reply || data.text || replyText;
@@ -214,7 +212,7 @@ export default function DevAiWhatsAppStyle() {
         id: (Date.now() + 1).toString(),
         role: "assistant",
         content:
-          "تعذر الاتصال بالخادم (/api/chat). تأكد من أن مسار الـ API مرفوع ويعمل.",
+          "تعذر الاتصال بالخادم. تأكد من تشغيل نقطة النهاية الخلفية بشكل صحيح.",
         time: getCurrentTime(),
       };
       setChats((prev) =>
@@ -229,7 +227,6 @@ export default function DevAiWhatsAppStyle() {
     }
   };
 
-  // تحويل الصوت إلى نص وإرساله تلقائياً كرسالة نصية
   const toggleVoiceToText = () => {
     if (isListening) {
       recognitionRef.current?.stop();
@@ -245,7 +242,7 @@ export default function DevAiWhatsAppStyle() {
       w.SpeechRecognition || w.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert("متصفحك لا يدعم تحويل الصوت إلى نص. جرّب Chrome أو Safari الحديث.");
+      alert("متصفحك لا يدعم التحويل الصوتي.");
       return;
     }
 
@@ -290,7 +287,7 @@ export default function DevAiWhatsAppStyle() {
 
   return (
     <div className="relative flex h-dvh w-full bg-[#0b141a] text-[#e9edef] overflow-hidden">
-      {/* طبقة التعتيم عند فتح قائمة المحادثات */}
+      {/* طبقة התعتيم عند فتح القائمة */}
       {drawerOpen && (
         <button
           type="button"
@@ -300,14 +297,14 @@ export default function DevAiWhatsAppStyle() {
         />
       )}
 
-      {/* قائمة المحادثات المحفوظة (بأسلوب Gemini) */}
+      {/* الشريط الجانبي - حفظ المشاريع */}
       <aside
-        className={`fixed inset-y-0 right-0 z-40 w-[82%] max-w-xs flex flex-col bg-[#0b0d10] border-l border-white/10 transition-transform duration-200 ${
+        className={`fixed inset-y-0 right-0 z-40 w-[85%] max-w-xs flex flex-col bg-[#0b0d10] border-l border-white/10 transition-transform duration-200 ${
           drawerOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
         <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
-          <span className="text-base font-semibold">DEV AI</span>
+          <span className="text-base font-semibold">مشاريعك</span>
           <button
             type="button"
             onClick={() => setDrawerOpen(false)}
@@ -324,12 +321,12 @@ export default function DevAiWhatsAppStyle() {
             className="w-full flex items-center justify-center gap-2 rounded-full bg-[#00a884] hover:bg-[#02b992] text-[#0b141a] font-semibold text-sm py-2.5 transition"
           >
             <span>+</span>
-            <span>محادثة جديدة</span>
+            <span>مشروع جديد</span>
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-1">
-          <p className="px-3 py-2 text-xs text-zinc-500">المحادثات المحفوظة</p>
+          <p className="px-3 py-2 text-xs text-zinc-500">المشاريع السابقة</p>
           {chats.map((chat) => {
             const active = chat.id === activeChat?.id;
             return (
@@ -354,7 +351,7 @@ export default function DevAiWhatsAppStyle() {
                 <button
                   type="button"
                   onClick={(e) => handleDeleteChat(chat.id, e)}
-                  title="حذف المحادثة"
+                  title="حذف المشروع"
                   className="opacity-60 hover:opacity-100 text-xs text-zinc-400 hover:text-rose-400 px-1.5 py-1"
                 >
                   حذف
@@ -365,15 +362,14 @@ export default function DevAiWhatsAppStyle() {
         </div>
       </aside>
 
-      {/* شاشة المحادثة الرئيسية (بأسلوب واتساب / Meta AI) */}
+      {/* الشاشة الرئيسية */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* الشريط العلوي */}
+        {/* شريط العنوان */}
         <header className="flex items-center justify-between px-3 py-2.5 bg-[#121b22] border-b border-white/5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              aria-label="المحادثات السابقة"
               className="h-9 w-9 flex items-center justify-center rounded-full bg-[#1f2c34] hover:bg-[#2a3942] text-zinc-100 text-lg"
             >
               ☰
@@ -382,14 +378,11 @@ export default function DevAiWhatsAppStyle() {
               AI
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1">
-                <h1 className="text-sm font-semibold text-white truncate">
-                  DEV AI
-                </h1>
-                <span className="text-[#53bdeb] text-xs">✓</span>
-              </div>
+              <h1 className="text-sm font-semibold text-white truncate">
+                DEV AI
+              </h1>
               <p className="text-[11px] text-zinc-400 truncate">
-                {activeChat?.title || "مساعدك الذكي"}
+                {activeChat?.title || "المشروع الحالي"}
               </p>
             </div>
           </div>
@@ -397,22 +390,15 @@ export default function DevAiWhatsAppStyle() {
           <button
             type="button"
             onClick={handleNewChat}
-            title="محادثة جديدة"
             className="h-9 w-9 flex items-center justify-center rounded-full bg-[#1f2c34] hover:bg-[#2a3942] text-zinc-100 text-base"
           >
             ✎
           </button>
         </header>
 
-        {/* منطقة الرسائل */}
-        <main className="chat-wallpaper flex-1 overflow-y-auto px-3 py-4">
+        {/* جسم المحادثة */}
+        <main className="flex-1 overflow-y-auto px-3 py-4 bg-[#0b141a]">
           <div className="mx-auto max-w-2xl space-y-2.5">
-            <div className="flex justify-center">
-              <span className="rounded-lg bg-[#182229] px-3 py-1 text-[11px] text-zinc-400">
-                اليوم
-              </span>
-            </div>
-
             {activeChat?.messages.map((msg) => {
               const isUser = msg.role === "user";
               return (
@@ -421,7 +407,7 @@ export default function DevAiWhatsAppStyle() {
                   className={`flex ${isUser ? "justify-start" : "justify-end"}`}
                 >
                   <div
-                    className={`relative max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed shadow-sm ${
+                    className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
                       isUser
                         ? "bg-[#005c4b] text-[#e9edef] rounded-tr-sm"
                         : "bg-[#202c33] text-[#e9edef] rounded-tl-sm"
@@ -436,7 +422,8 @@ export default function DevAiWhatsAppStyle() {
                             key={`${att.name}-${idx}`}
                             className="inline-flex items-center gap-1 rounded-lg bg-black/25 px-2 py-1 text-[11px] text-zinc-200"
                           >
-                            {att.type === "image" ? "🖼️" : "📄"} {att.name}
+                            <span>{att.type === "image" ? "🖼️" : "📄"}</span>
+                            {att.name}
                           </span>
                         ))}
                       </div>
@@ -463,9 +450,8 @@ export default function DevAiWhatsAppStyle() {
           </div>
         </main>
 
-        {/* شريط الإدخال السفلي بأسلوب واتساب */}
+        {/* شريط الإدخال */}
         <footer className="relative bg-[#0b141a] px-2.5 py-2">
-          {/* معاينة المرفقات قبل الإرسال */}
           {pendingFiles.length > 0 && (
             <div className="mx-auto max-w-2xl mb-2 flex flex-wrap gap-1.5 px-1">
               {pendingFiles.map((file, idx) => (
@@ -491,7 +477,6 @@ export default function DevAiWhatsAppStyle() {
             </div>
           )}
 
-          {/* القائمة المنبثقة لزر (+) */}
           {plusMenuOpen && (
             <div className="absolute bottom-16 right-3 z-30 w-48 rounded-2xl bg-[#233138] border border-white/10 shadow-2xl p-1.5 space-y-1">
               <button
@@ -521,7 +506,7 @@ export default function DevAiWhatsAppStyle() {
             </div>
           )}
 
-          {/* مدخلات الملفات المخفية */}
+          {/* مدخلات الملفات */}
           <input
             ref={imageInputRef}
             type="file"
@@ -557,7 +542,7 @@ export default function DevAiWhatsAppStyle() {
               {plusMenuOpen ? "×" : "+"}
             </button>
 
-            {/* حقل كتابة الرسالة */}
+            {/* الحقل النصي */}
             <div className="flex-1 flex items-center rounded-full bg-[#2a3942] px-4 py-1.5 min-h-11">
               <input
                 type="text"
@@ -570,21 +555,20 @@ export default function DevAiWhatsAppStyle() {
                   }
                 }}
                 placeholder={
-                  isListening ? "جاري الاستماع لكلامك..." : "اكتب رسالة..."
+                  isListening ? "جاري تحويل صوتك إلى نص..." : "اكتب رسالة..."
                 }
                 className="w-full bg-transparent text-sm text-[#e9edef] placeholder:text-zinc-400 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                aria-label="الكاميرا"
                 className="mr-2 text-lg text-zinc-300 hover:text-white"
               >
                 📷
               </button>
             </div>
 
-            {/* زر الإرسال أو الميكروفون الأخضر */}
+            {/* زر الإرسال أو الميكروفون */}
             {input.trim() || pendingFiles.length > 0 ? (
               <button
                 type="button"
@@ -598,7 +582,7 @@ export default function DevAiWhatsAppStyle() {
               <button
                 type="button"
                 onClick={toggleVoiceToText}
-                aria-label="تحويل الصوت إلى نص"
+                aria-label="تسجيل صوتي"
                 className={`h-11 w-11 shrink-0 rounded-full flex items-center justify-center text-lg transition ${
                   isListening
                     ? "bg-rose-500 text-white animate-pulse"
