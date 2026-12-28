@@ -10,11 +10,31 @@ interface ChatMessage {
   timestamp: string;
 }
 
-const STORAGE_KEY = "v_aiweb_chat_messages_v1";
+interface ChatSession {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+const SESSIONS_KEY = "v_aiweb_chat_sessions_v1";
+
+const nowTime = () =>
+  new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+const createSession = (): ChatSession => ({
+  id: `s-${Date.now()}`,
+  title: "محادثة جديدة",
+  updatedAt: nowTime(),
+  messages: [],
+});
 
 export default function Home() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeId, setActiveId] = useState<string>("");
   const [hydrated, setHydrated] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -30,39 +50,43 @@ export default function Home() {
   const audioChunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
-  // تحميل الرسائل المحفوظة عند فتح الصفحة (يبقى حتى بعد ساعات)
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(SESSIONS_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setMessages(parsed);
+        const parsed = JSON.parse(saved) as ChatSession[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSessions(parsed);
+          setActiveId(parsed[0].id);
+          setHydrated(true);
+          return;
         }
       }
     } catch {
-      // تجاهل أخطاء التخزين المحلي
-    } finally {
-      setHydrated(true);
+      // تجاهل
     }
+    const initial = createSession();
+    setSessions([initial]);
+    setActiveId(initial.id);
+    setHydrated(true);
   }, []);
 
-  // حفظ الرسائل تلقائياً عند كل تحديث
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || sessions.length === 0) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
     } catch {
-      // تجاهل امتلاء التخزين
+      // تجاهل
     }
-  }, [messages, hydrated]);
+  }, [sessions, hydrated]);
+
+  const activeSession =
+    sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null;
+  const messages = activeSession?.messages ?? [];
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoading, isTranscribing]);
-
-  const nowTime = () =>
-    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }, [messages, isLoading, isTranscribing, activeId]);
 
   const fileToBase64 = (file: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -83,24 +107,51 @@ export default function Home() {
     e.target.value = "";
   };
 
-  const handleClearChat = () => {
-    setMessages([]);
+  const handleNewChat = () => {
+    const fresh = createSession();
+    setSessions((prev) => [fresh, ...prev]);
+    setActiveId(fresh.id);
     setError(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // تجاهل
-    }
+    setHistoryOpen(false);
+  };
+
+  const handleDeleteSession = (id: string) => {
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createSession();
+        setActiveId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeId) {
+        setActiveId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  const handleClearCurrentChat = () => {
+    if (!activeSession) return;
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === activeSession.id
+          ? { ...s, messages: [], title: "محادثة جديدة", updatedAt: nowTime() }
+          : s
+      )
+    );
+    setError(null);
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if ((!text && !attachment) || isLoading || isTranscribing) return;
+    if ((!text && !attachment) || isLoading || isTranscribing || !activeSession)
+      return;
 
     setError(null);
     setMenuOpen(false);
 
+    const currentSessionId = activeSession.id;
     const fileToSend = attachment;
     const userMsg: ChatMessage = {
       id: `${Date.now()}-u`,
@@ -111,7 +162,18 @@ export default function Home() {
     };
 
     const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
+    const derivedTitle =
+      activeSession.messages.length === 0
+        ? (text || fileToSend?.name || "محادثة جديدة").slice(0, 32)
+        : activeSession.title;
+
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === currentSessionId
+          ? { ...s, title: derivedTitle, updatedAt: nowTime(), messages: nextHistory }
+          : s
+      )
+    );
     setInput("");
     setAttachment(null);
     setIsLoading(true);
@@ -144,21 +206,31 @@ export default function Home() {
 
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || errData?.details || `HTTP ${res.status}`);
+        throw new Error(
+          errData?.error || errData?.details || `HTTP ${res.status}`
+        );
       }
 
       const data = await res.json();
       const reply = data.reply ?? data.message ?? data.content ?? "تم الاستلام.";
+      const assistantMsg: ChatMessage = {
+        id: `${Date.now()}-a`,
+        role: "assistant",
+        content: String(reply),
+        timestamp: nowTime(),
+      };
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-a`,
-          role: "assistant",
-          content: String(reply),
-          timestamp: nowTime(),
-        },
-      ]);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === currentSessionId
+            ? {
+                ...s,
+                updatedAt: nowTime(),
+                messages: [...s.messages, assistantMsg],
+              }
+            : s
+        )
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "تعذر الحصول على رد من الخادم."
@@ -198,9 +270,7 @@ export default function Home() {
       if (transcript) {
         setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       } else {
-        setError(
-          "لم يرجع السيرفر نصاً. تحقق من GEMINI_API_KEY في Render."
-        );
+        setError("لم يرجع السيرفر نصاً. تحقق من GEMINI_API_KEY في Render.");
       }
     } catch (err) {
       setError(
@@ -274,45 +344,142 @@ export default function Home() {
         position: "relative",
       }}
     >
+      {/* الشريط العلوي */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "10px 14px",
+          gap: "8px",
+          padding: "10px 12px",
           backgroundColor: "#111b21",
           borderBottom: "1px solid rgba(255,255,255,0.08)",
-          fontSize: "14px",
+          fontSize: "13px",
           flexShrink: 0,
         }}
       >
-        <span style={{ fontWeight: 700 }}>Gemini Chat</span>
+        <div style={{ display: "flex", gap: "6px" }}>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((v) => !v)}
+            style={{
+              background: "#202c33",
+              color: "#e9edef",
+              border: "1px solid rgba(255,255,255,0.12)",
+              borderRadius: "9999px",
+              padding: "5px 12px",
+              cursor: "pointer",
+            }}
+          >
+            المحادثات ({sessions.length})
+          </button>
+          <button
+            type="button"
+            onClick={handleNewChat}
+            style={{
+              background: "#00a884",
+              color: "#0b141a",
+              fontWeight: 700,
+              border: "none",
+              borderRadius: "9999px",
+              padding: "5px 12px",
+              cursor: "pointer",
+            }}
+          >
+            + جديدة
+          </button>
+        </div>
+
         {messages.length > 0 && (
           <button
             type="button"
-            onClick={handleClearChat}
+            onClick={handleClearCurrentChat}
             style={{
               background: "#202c33",
               color: "#fca5a5",
               border: "1px solid rgba(255,255,255,0.12)",
               borderRadius: "9999px",
-              padding: "4px 12px",
-              fontSize: "12px",
+              padding: "5px 10px",
               cursor: "pointer",
             }}
           >
-            مسح المحادثة
+            مسح الحالية
           </button>
         )}
       </div>
 
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handlePickFile}
-        style={{ display: "none" }}
-      />
+      {/* قائمة المحادثات السابقة */}
+      {historyOpen && (
+        <div
+          style={{
+            position: "absolute",
+            top: "52px",
+            left: "10px",
+            right: "10px",
+            maxHeight: "55dvh",
+            overflowY: "auto",
+            backgroundColor: "#162229",
+            border: "1px solid rgba(255,255,255,0.15)",
+            borderRadius: "14px",
+            padding: "8px",
+            zIndex: 40,
+            boxShadow: "0 12px 30px rgba(0,0,0,0.55)",
+          }}
+        >
+          {sessions.map((s) => (
+            <div
+              key={s.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                padding: "10px",
+                borderRadius: "10px",
+                backgroundColor:
+                  s.id === activeSession?.id ? "#202c33" : "transparent",
+                marginBottom: "4px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveId(s.id);
+                  setHistoryOpen(false);
+                }}
+                style={{
+                  flex: 1,
+                  textAlign: "right",
+                  background: "transparent",
+                  color: "#fff",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                <div style={{ fontWeight: 600, fontSize: "14px" }}>{s.title}</div>
+                <div style={{ fontSize: "11px", opacity: 0.65 }}>
+                  {s.messages.length} رسالة · {s.updatedAt}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteSession(s.id)}
+                style={{
+                  background: "transparent",
+                  color: "#fca5a5",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <input ref={imageInputRef} type="file" accept="image/*" onChange={handlePickFile} style={{ display: "none" }} />
       <input
         ref={fileInputRef}
         type="file"
@@ -349,33 +516,24 @@ export default function Home() {
           >
             <div
               style={{
-                maxWidth: "82%",
+                maxWidth: "85%",
                 padding: "10px 14px",
                 borderRadius: "18px",
                 backgroundColor: msg.role === "user" ? "#005c4b" : "#202c33",
                 color: "#ffffff",
                 fontSize: "15px",
-                lineHeight: 1.5,
+                lineHeight: 1.55,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
               }}
             >
               {msg.attachmentName && (
-                <div
-                  style={{ fontSize: "12px", opacity: 0.9, marginBottom: "4px" }}
-                >
+                <div style={{ fontSize: "12px", opacity: 0.9, marginBottom: "4px" }}>
                   {msg.attachmentName}
                 </div>
               )}
               {msg.content && <div dir="auto">{msg.content}</div>}
-              <div
-                style={{
-                  fontSize: "10px",
-                  opacity: 0.65,
-                  textAlign: "right",
-                  marginTop: "4px",
-                }}
-              >
+              <div style={{ fontSize: "10px", opacity: 0.65, textAlign: "right", marginTop: "4px" }}>
                 {msg.timestamp}
               </div>
             </div>
@@ -383,9 +541,7 @@ export default function Home() {
         ))}
 
         {(isLoading || isTranscribing) && (
-          <div
-            style={{ fontSize: "13px", color: "#8696a0", paddingInline: "6px" }}
-          >
+          <div style={{ fontSize: "13px", color: "#8696a0", paddingInline: "6px" }}>
             {isTranscribing ? "جاري تحويل الصوت إلى نص..." : "..."}
           </div>
         )}
@@ -420,13 +576,7 @@ export default function Home() {
             fontSize: "13px",
           }}
         >
-          <span
-            style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {attachment.name}
           </span>
           <button
@@ -464,52 +614,13 @@ export default function Home() {
             boxShadow: "0 10px 25px rgba(0,0,0,0.45)",
           }}
         >
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#fff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
-          >
+          <button type="button" onClick={() => imageInputRef.current?.click()} style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}>
             رفع الصور
           </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#fff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
-          >
+          <button type="button" onClick={() => fileInputRef.current?.click()} style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}>
             رفع الملفات
           </button>
-          <button
-            type="button"
-            onClick={() => cameraInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#fff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
-          >
+          <button type="button" onClick={() => cameraInputRef.current?.click()} style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}>
             الكاميرا
           </button>
         </div>
@@ -581,10 +692,7 @@ export default function Home() {
             border: "none",
             cursor: "pointer",
             flexShrink: 0,
-            opacity:
-              isLoading || isTranscribing || (!input.trim() && !attachment)
-                ? 0.55
-                : 1,
+            opacity: isLoading || isTranscribing || (!input.trim() && !attachment) ? 0.55 : 1,
           }}
         >
           إرسال
