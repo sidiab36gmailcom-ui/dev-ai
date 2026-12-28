@@ -26,21 +26,34 @@ export async function POST(req: NextRequest) {
     const contents =
       rawMessages.length > 0
         ? rawMessages
-            .map((msg: { role?: string; content?: unknown; text?: unknown; parts?: Array<{ text?: string }> }) => {
-              const text =
-                typeof msg?.content === "string"
-                  ? msg.content
-                  : typeof msg?.text === "string"
-                    ? msg.text
-                    : Array.isArray(msg?.parts)
-                      ? msg.parts.map((p) => p?.text ?? "").join("")
-                      : "";
-              return {
-                role: msg?.role === "assistant" || msg?.role === "model" ? "model" : "user",
-                parts: [{ text: text.trim() }],
-              };
-            })
-            .filter((m: { parts: Array<{ text: string }> }) => m.parts[0].text.length > 0)
+            .map(
+              (msg: {
+                role?: string;
+                content?: unknown;
+                text?: unknown;
+                parts?: Array<{ text?: string }>;
+              }) => {
+                const text =
+                  typeof msg?.content === "string"
+                    ? msg.content
+                    : typeof msg?.text === "string"
+                      ? msg.text
+                      : Array.isArray(msg?.parts)
+                        ? msg.parts.map((p) => p?.text ?? "").join("")
+                        : "";
+                return {
+                  role:
+                    msg?.role === "assistant" || msg?.role === "model"
+                      ? "model"
+                      : "user",
+                  parts: [{ text: text.trim() }],
+                };
+              }
+            )
+            .filter(
+              (m: { parts: Array<{ text: string }> }) =>
+                m.parts[0].text.length > 0
+            )
         : fallbackText
           ? fallbackText.trim()
           : "";
@@ -53,7 +66,7 @@ export async function POST(req: NextRequest) {
     }
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       contents,
     });
 
