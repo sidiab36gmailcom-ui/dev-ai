@@ -122,29 +122,31 @@ export default function Home() {
 
   const transcribeAudioBlob = async (blob: Blob) => {
     setIsTranscribing(true);
+    setError(null);
     try {
       const audioBase64 = await fileToBase64(blob);
+      const cleanMime = (blob.type || "audio/mp4").split(";")[0].trim() || "audio/mp4";
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "transcribe",
           audioBase64,
-          audioMime: blob.type || "audio/mp4",
+          audioMime: cleanMime,
         }),
       });
 
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || "تعذر تفريغ الصوت إلى نص.");
+        throw new Error(data?.error || data?.details || `HTTP ${res.status}`);
       }
 
-      const data = await res.json();
-      const transcript = String(data.transcript ?? data.reply ?? "").trim();
+      const transcript = String(data?.transcript ?? data?.reply ?? "").trim();
       if (transcript) {
         setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
       } else {
-        setError("لم يتم التعرف على كلام واضح.");
+        setError("لم يرجع السيرفر نصاً. تحقق من GEMINI_API_KEY في Render.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تفريغ الصوت إلى نص.");
