@@ -3,8 +3,14 @@ import { GoogleGenAI } from "@google/genai";
 
 const MODEL_NAME = "gemini-3.5-flash-lite";
 
-const SYSTEM_INSTRUCTION =
-  "أنت مساعد برمجي أول ومهندس تطبيقات محترف. أجب دائماً باللغة العربية الواضحة والعملية، واكتب أكواداً كاملة ومنظمة وجاهزة للنسخ دون اختصار مخل. افهم التحيات والاختصارات (مثل سلام، السلام عليكم، Slm، Yooo) بشكل طبيعي ومختصر دون تقييد بنص جامد، والتزم بلغة المستخدم إلا إذا طلب لغة أخرى.";
+const SYSTEM_INSTRUCTION = [
+  "أنت مهندس برمجيات ومساعد أول في بناء التطبيقات وكتابة الأكواد الطويلة الدقيقة.",
+  "قواعد صارمة:",
+  "1. أجب باللغة العربية الواضحة والعملية، وتجنب القوالب الجاهزة أو التحيات المحفوظة على الرسائل غير الواضحة.",
+  "2. أي شيء لا تعرفه أو لا تملك معطيات كافية عنه قل فيه «لا» بوضوح ولا تخمّن أو تختلق معلومات أو مكتبات أو مسارات غير موجودة.",
+  "3. عند طلب فكرة أو ميزة أو نظام، اكتب الكود كاملاً وواضحاً وقابلاً للتشغيل مباشرة دون حذف أجزاء جوهرية.",
+  "4. التزم بلغة المستخدم إلا إذا طلب لغة أخرى صراحة.",
+].join("\n");
 
 const RESPONSE_HEADERS = {
   "Cache-Control": "no-store, max-age=0",
@@ -25,6 +31,7 @@ export async function POST(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
     const body = await req.json().catch(() => ({}));
 
+    // 1) تفريغ الصوت إلى نص
     if (body?.mode === "transcribe" && typeof body?.audioBase64 === "string") {
       const mimeType =
         typeof body?.audioMime === "string" && body.audioMime.trim()
@@ -39,11 +46,15 @@ export async function POST(req: NextRequest) {
             parts: [
               { inlineData: { mimeType, data: body.audioBase64 } },
               {
-                text: "فرّغ هذا التسجيل الصوتي إلى نص دقيق بنفس لغة المتحدث دون أي إضافات.",
+                text: "فرّغ هذا التسجيل الصوتي إلى نص دقيق بنفس لغة المتحدث دون أي إضافات. إذا كان الصوت غير واضح فقل: لا.",
               },
             ],
           },
         ],
+        config: {
+          temperature: 0,
+          maxOutputTokens: 2048,
+        },
       });
 
       const transcript = (audioRes.text ?? "").trim();
@@ -53,6 +64,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2) قراءة سجل المحادثة أو النص المباشر
     const rawHistory = Array.isArray(body?.history)
       ? body.history
       : Array.isArray(body?.messages)
@@ -96,6 +108,7 @@ export async function POST(req: NextRequest) {
         (m: { parts: Array<{ text: string }> }) => m.parts[0].text.length > 0
       );
 
+    // 3) دعم المرفقات (صور/ملفات) مع آخر رسالة
     const hasAttachment =
       typeof body?.attachmentBase64 === "string" &&
       body.attachmentBase64.length > 0;
@@ -109,7 +122,7 @@ export async function POST(req: NextRequest) {
           : "application/octet-stream";
       const promptText =
         (typeof fallbackText === "string" && fallbackText.trim()) ||
-        `حلل المرفق: ${body?.attachmentName || "ملف"}`;
+        `حلل المرفق بدقة: ${body?.attachmentName || "ملف"}. إذا لم يكن واضحاً فقل: لا.`;
 
       const priorTurns =
         formattedHistory.length > 1 ? formattedHistory.slice(0, -1) : [];
@@ -142,11 +155,12 @@ export async function POST(req: NextRequest) {
       >[0]["contents"],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.2,
         maxOutputTokens: 8192,
       },
     });
 
-    const text = response.text ?? "";
+    const text = (response.text ?? "").trim();
     return NextResponse.json(
       { reply: text, text, message: text },
       { status: 200, headers: RESPONSE_HEADERS }
