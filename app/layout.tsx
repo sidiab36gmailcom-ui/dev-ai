@@ -22,6 +22,7 @@ export default function RootLayout({
     <html lang="ar" dir="rtl" className="dark">
       <body
         className={`${arabicFont.variable} font-sans bg-[#0b141a] text-[#e9edef] antialiased overflow-hidden`}
+        style={{ backgroundColor: "#0b141a", color: "#e9edef", margin: 0 }}
       >
         {children}
       </body>
