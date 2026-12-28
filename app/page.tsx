@@ -7,8 +7,32 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   attachmentName?: string | null;
-  audioUrl?: string | null;
   timestamp: string;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
 export default function Home() {
@@ -17,12 +41,14 @@ export default function Home() {
   const [attachment, setAttachment] = useState<File | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -53,40 +79,6 @@ export default function Home() {
     e.target.value = "";
   };
 
-  const sendToApi = async (payload: {
-    message: string;
-    attachmentName?: string | null;
-    attachmentBase64?: string | null;
-    attachmentMime?: string | null;
-    audioBase64?: string | null;
-    audioMime?: string | null;
-    history: { role: "user" | "assistant"; content: string }[];
-  }) => {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => null);
-      throw new Error(errData?.error || `HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    const reply = data.reply ?? data.message ?? data.content ?? "تم الاستلام.";
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `${Date.now()}-a`,
-        role: "assistant",
-        content: String(reply),
-        timestamp: nowTime(),
-      },
-    ]);
-  };
-
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
@@ -99,7 +91,7 @@ export default function Home() {
     const userMsg: ChatMessage = {
       id: `${Date.now()}-u`,
       role: "user",
-      content: text,
+      content: text || (fileToSend ? `مرفق: ${fileToSend.name}` : ""),
       attachmentName: fileToSend?.name ?? null,
       timestamp: nowTime(),
     };
@@ -118,13 +110,35 @@ export default function Home() {
         attachmentMime = fileToSend.type || "application/octet-stream";
       }
 
-      await sendToApi({
-        message: text || (fileToSend ? `مرفق: ${fileToSend.name}` : ""),
-        attachmentName: fileToSend?.name ?? null,
-        attachmentBase64,
-        attachmentMime,
-        history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: userMsg.content,
+          attachmentName: fileToSend?.name ?? null,
+          attachmentBase64,
+          attachmentMime,
+          history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        }),
       });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      const reply = data.reply ?? data.message ?? data.content ?? "تم الاستلام.";
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-a`,
+          role: "assistant",
+          content: String(reply),
+          timestamp: nowTime(),
+        },
+      ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر الحصول على رد من الخادم.");
     } finally {
@@ -132,13 +146,95 @@ export default function Home() {
     }
   };
 
-  const toggleVoiceRecording = async () => {
-    if (isLoading) return;
+  const transcribeAudioBlob = async (blob: Blob) => {
+    setIsTranscribing(true);
+    try {
+      const audioBase64 = await fileToBase64(blob);
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "transcribe",
+          audioBase64,
+          audioMime: blob.type || "audio/webm",
+        }),
+      });
 
-    if (isRecording && recorderRef.current) {
-      recorderRef.current.stop();
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || "تعذر تفريغ الصوت إلى نص.");
+      }
+
+      const data = await res.json();
+      const transcript = String(data.transcript ?? data.reply ?? "").trim();
+      if (transcript) {
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      } else {
+        setError("لم يتم التعرف على كلام واضح.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تفريغ الصوت إلى نص.");
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const toggleVoiceToText = async () => {
+    if (isLoading || isTranscribing) return;
+
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
       setIsRecording(false);
       return;
+    }
+
+    setError(null);
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = "ar-SA";
+        rec.interimResults = true;
+        rec.continuous = false;
+
+        let finalTranscript = "";
+        rec.onresult = (event) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const chunk = event.results[i][0]?.transcript || "";
+            if (event.results[i].isFinal) {
+              finalTranscript += chunk;
+            } else {
+              interim += chunk;
+            }
+          }
+          const combined = `${finalTranscript} ${interim}`.trim();
+          if (combined) setInput(combined);
+        };
+        rec.onerror = () => {
+          setIsRecording(false);
+          setError("تعذر التعرف على الصوت في المتصفح.");
+        };
+        rec.onend = () => {
+          setIsRecording(false);
+        };
+
+        recognitionRef.current = rec;
+        rec.start();
+        setIsRecording(true);
+        return;
+      } catch {
+        // Fallback to MediaRecorder + server transcription
+      }
     }
 
     try {
@@ -146,8 +242,6 @@ export default function Home() {
         setError("المتصفح لا يدعم تسجيل الصوت.");
         return;
       }
-
-      setError(null);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
@@ -161,33 +255,8 @@ export default function Home() {
         const blob = new Blob(audioChunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
-        if (blob.size === 0) return;
-
-        const localUrl = URL.createObjectURL(blob);
-        const voiceMsg: ChatMessage = {
-          id: `${Date.now()}-v`,
-          role: "user",
-          content: "رسالة صوتية",
-          audioUrl: localUrl,
-          timestamp: nowTime(),
-        };
-
-        const nextHistory = [...messages, voiceMsg];
-        setMessages(nextHistory);
-        setIsLoading(true);
-
-        try {
-          const audioBase64 = await fileToBase64(blob);
-          await sendToApi({
-            message: "رسالة صوتية",
-            audioBase64,
-            audioMime: blob.type || "audio/webm",
-            history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          });
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "تعذر إرسال التسجيل الصوتي.");
-        } finally {
-          setIsLoading(false);
+        if (blob.size > 0) {
+          await transcribeAudioBlob(blob);
         }
       };
 
@@ -212,7 +281,6 @@ export default function Home() {
         position: "relative",
       }}
     >
-      {/* Hidden pickers */}
       <input
         ref={imageInputRef}
         type="file"
@@ -236,7 +304,6 @@ export default function Home() {
         style={{ display: "none" }}
       />
 
-      {/* Messages area */}
       <div
         style={{
           flex: 1,
@@ -273,10 +340,7 @@ export default function Home() {
                   {msg.attachmentName}
                 </div>
               )}
-              {msg.audioUrl && (
-                <audio controls src={msg.audioUrl} style={{ maxWidth: "220px", height: "34px" }} />
-              )}
-              {msg.content && !msg.audioUrl && <div dir="auto">{msg.content}</div>}
+              {msg.content && <div dir="auto">{msg.content}</div>}
               <div
                 style={{
                   fontSize: "10px",
@@ -291,9 +355,9 @@ export default function Home() {
           </div>
         ))}
 
-        {isLoading && (
+        {(isLoading || isTranscribing) && (
           <div style={{ fontSize: "13px", color: "#8696a0", paddingInline: "6px" }}>
-            ...
+            {isTranscribing ? "جاري تحويل الصوت إلى نص..." : "..."}
           </div>
         )}
 
@@ -315,7 +379,6 @@ export default function Home() {
         <div ref={endRef} />
       </div>
 
-      {/* Attachment bar */}
       {attachment && (
         <div
           style={{
@@ -348,13 +411,12 @@ export default function Home() {
         </div>
       )}
 
-      {/* Plus menu (3 options: Images, Files, Camera) */}
       {menuOpen && (
         <div
           style={{
             position: "absolute",
             bottom: "calc(76px + env(safe-area-inset-bottom))",
-            left: "12px",
+            right: "12px",
             backgroundColor: "#202c33",
             border: "1px solid rgba(255,255,255,0.14)",
             borderRadius: "16px",
@@ -418,7 +480,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* Bottom Composer */}
       <form
         onSubmit={handleSend}
         style={{
@@ -431,7 +492,6 @@ export default function Home() {
           borderTop: "1px solid rgba(255,255,255,0.08)",
         }}
       >
-        {/* Plus button */}
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
@@ -452,7 +512,6 @@ export default function Home() {
           +
         </button>
 
-        {/* Input */}
         <input
           type="text"
           value={input}
@@ -473,10 +532,9 @@ export default function Home() {
           }}
         />
 
-        {/* Send button */}
         <button
           type="submit"
-          disabled={isLoading || (!input.trim() && !attachment)}
+          disabled={isLoading || isTranscribing || (!input.trim() && !attachment)}
           style={{
             height: "52px",
             padding: "0 18px",
@@ -488,18 +546,17 @@ export default function Home() {
             border: "none",
             cursor: "pointer",
             flexShrink: 0,
-            opacity: isLoading || (!input.trim() && !attachment) ? 0.55 : 1,
+            opacity: isLoading || isTranscribing || (!input.trim() && !attachment) ? 0.55 : 1,
           }}
         >
           إرسال
         </button>
 
-        {/* Voice / Vocal button on the other side */}
         <button
           type="button"
-          onClick={toggleVoiceRecording}
-          disabled={isLoading}
-          aria-label="تسجيل صوتي"
+          onClick={toggleVoiceToText}
+          disabled={isLoading || isTranscribing}
+          aria-label="تحويل الصوت إلى نص"
           style={{
             width: "52px",
             height: "52px",
