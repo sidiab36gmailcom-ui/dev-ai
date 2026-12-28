@@ -6,14 +6,25 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  attachmentName?: string | null;
+  audioUrl?: string | null;
   timestamp: string;
 }
 
 export default function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,55 +34,168 @@ export default function Home() {
   const nowTime = () =>
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+  const fileToBase64 = (file: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || "");
+        const comma = res.indexOf(",");
+        resolve(comma >= 0 ? res.slice(comma + 1) : res);
+      };
+      reader.onerror = () => reject(new Error("تعذر قراءة الملف."));
+      reader.readAsDataURL(file);
+    });
+
+  const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    if (file) setAttachment(file);
+    setMenuOpen(false);
+    e.target.value = "";
+  };
+
+  const sendToApi = async (payload: {
+    message: string;
+    attachmentName?: string | null;
+    attachmentBase64?: string | null;
+    attachmentMime?: string | null;
+    audioBase64?: string | null;
+    audioMime?: string | null;
+    history: { role: "user" | "assistant"; content: string }[];
+  }) => {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      throw new Error(errData?.error || `HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const reply = data.reply ?? data.message ?? data.content ?? "تم الاستلام.";
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-a`,
+        role: "assistant",
+        content: String(reply),
+        timestamp: nowTime(),
+      },
+    ]);
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || isLoading) return;
+    if ((!text && !attachment) || isLoading) return;
 
     setError(null);
+    setMenuOpen(false);
+
+    const fileToSend = attachment;
     const userMsg: ChatMessage = {
       id: `${Date.now()}-u`,
       role: "user",
       content: text,
+      attachmentName: fileToSend?.name ?? null,
       timestamp: nowTime(),
     };
 
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput("");
+    setAttachment(null);
     setIsLoading(true);
 
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: text,
-          history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || `HTTP ${res.status}`);
+      let attachmentBase64: string | null = null;
+      let attachmentMime: string | null = null;
+      if (fileToSend) {
+        attachmentBase64 = await fileToBase64(fileToSend);
+        attachmentMime = fileToSend.type || "application/octet-stream";
       }
 
-      const data = await res.json();
-      const reply = data.reply ?? data.message ?? data.content ?? "تم الاستلام.";
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-a`,
-          role: "assistant",
-          content: String(reply),
-          timestamp: nowTime(),
-        },
-      ]);
+      await sendToApi({
+        message: text || (fileToSend ? `مرفق: ${fileToSend.name}` : ""),
+        attachmentName: fileToSend?.name ?? null,
+        attachmentBase64,
+        attachmentMime,
+        history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر الحصول على رد من الخادم.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const toggleVoiceRecording = async () => {
+    if (isLoading) return;
+
+    if (isRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError("المتصفح لا يدعم تسجيل الصوت.");
+        return;
+      }
+
+      setError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        if (blob.size === 0) return;
+
+        const localUrl = URL.createObjectURL(blob);
+        const voiceMsg: ChatMessage = {
+          id: `${Date.now()}-v`,
+          role: "user",
+          content: "رسالة صوتية",
+          audioUrl: localUrl,
+          timestamp: nowTime(),
+        };
+
+        const nextHistory = [...messages, voiceMsg];
+        setMessages(nextHistory);
+        setIsLoading(true);
+
+        try {
+          const audioBase64 = await fileToBase64(blob);
+          await sendToApi({
+            message: "رسالة صوتية",
+            audioBase64,
+            audioMime: blob.type || "audio/webm",
+            history: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+          });
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "تعذر إرسال التسجيل الصوتي.");
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      recorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setError("تم رفض إذن الميكروفون أو تعذر بدء التسجيل.");
     }
   };
 
@@ -85,8 +209,34 @@ export default function Home() {
         backgroundColor: "#0b141a",
         color: "#e9edef",
         overflow: "hidden",
+        position: "relative",
       }}
     >
+      {/* Hidden pickers */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePickFile}
+        style={{ display: "none" }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.doc,.docx,.txt,.csv,.xls,.xlsx,.zip"
+        onChange={handlePickFile}
+        style={{ display: "none" }}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handlePickFile}
+        style={{ display: "none" }}
+      />
+
+      {/* Messages area */}
       <div
         style={{
           flex: 1,
@@ -118,8 +268,23 @@ export default function Home() {
                 wordBreak: "break-word",
               }}
             >
-              <div dir="auto">{msg.content}</div>
-              <div style={{ fontSize: "10px", opacity: 0.65, textAlign: "right", marginTop: "4px" }}>
+              {msg.attachmentName && (
+                <div style={{ fontSize: "12px", opacity: 0.9, marginBottom: "4px" }}>
+                  {msg.attachmentName}
+                </div>
+              )}
+              {msg.audioUrl && (
+                <audio controls src={msg.audioUrl} style={{ maxWidth: "220px", height: "34px" }} />
+              )}
+              {msg.content && !msg.audioUrl && <div dir="auto">{msg.content}</div>}
+              <div
+                style={{
+                  fontSize: "10px",
+                  opacity: 0.65,
+                  textAlign: "right",
+                  marginTop: "4px",
+                }}
+              >
                 {msg.timestamp}
               </div>
             </div>
@@ -150,18 +315,144 @@ export default function Home() {
         <div ref={endRef} />
       </div>
 
+      {/* Attachment bar */}
+      {attachment && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "6px 14px",
+            backgroundColor: "#142026",
+            borderTop: "1px solid rgba(255,255,255,0.08)",
+            fontSize: "13px",
+          }}
+        >
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {attachment.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAttachment(null)}
+            style={{
+              background: "transparent",
+              color: "#fca5a5",
+              border: "none",
+              fontSize: "16px",
+              cursor: "pointer",
+              paddingInlineStart: "10px",
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Plus menu (3 options: Images, Files, Camera) */}
+      {menuOpen && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: "calc(76px + env(safe-area-inset-bottom))",
+            left: "12px",
+            backgroundColor: "#202c33",
+            border: "1px solid rgba(255,255,255,0.14)",
+            borderRadius: "16px",
+            padding: "8px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+            zIndex: 30,
+            minWidth: "170px",
+            boxShadow: "0 10px 25px rgba(0,0,0,0.45)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#ffffff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
+          >
+            رفع الصور
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#ffffff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
+          >
+            رفع الملفات
+          </button>
+          <button
+            type="button"
+            onClick={() => cameraInputRef.current?.click()}
+            style={{
+              padding: "10px 14px",
+              borderRadius: "10px",
+              border: "none",
+              background: "transparent",
+              color: "#ffffff",
+              textAlign: "right",
+              fontSize: "14px",
+              cursor: "pointer",
+            }}
+          >
+            الكاميرا
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Composer */}
       <form
         onSubmit={handleSend}
         style={{
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
-          gap: "10px",
+          gap: "8px",
           padding: "10px 12px calc(12px + env(safe-area-inset-bottom))",
           backgroundColor: "#111b21",
           borderTop: "1px solid rgba(255,255,255,0.08)",
         }}
       >
+        {/* Plus button */}
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label="إضافة"
+          style={{
+            width: "52px",
+            height: "52px",
+            borderRadius: "9999px",
+            backgroundColor: "#202c33",
+            color: "#e9edef",
+            border: "1px solid rgba(255,255,255,0.12)",
+            fontSize: "26px",
+            lineHeight: 1,
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        >
+          +
+        </button>
+
+        {/* Input */}
         <input
           type="text"
           value={input}
@@ -181,12 +472,14 @@ export default function Home() {
             minWidth: 0,
           }}
         />
+
+        {/* Send button */}
         <button
           type="submit"
-          disabled={isLoading || !input.trim()}
+          disabled={isLoading || (!input.trim() && !attachment)}
           style={{
             height: "52px",
-            padding: "0 20px",
+            padding: "0 18px",
             borderRadius: "9999px",
             backgroundColor: "#00a884",
             color: "#0b141a",
@@ -195,10 +488,31 @@ export default function Home() {
             border: "none",
             cursor: "pointer",
             flexShrink: 0,
-            opacity: isLoading || !input.trim() ? 0.55 : 1,
+            opacity: isLoading || (!input.trim() && !attachment) ? 0.55 : 1,
           }}
         >
           إرسال
+        </button>
+
+        {/* Voice / Vocal button on the other side */}
+        <button
+          type="button"
+          onClick={toggleVoiceRecording}
+          disabled={isLoading}
+          aria-label="تسجيل صوتي"
+          style={{
+            width: "52px",
+            height: "52px",
+            borderRadius: "9999px",
+            backgroundColor: isRecording ? "#dc2626" : "#202c33",
+            color: "#ffffff",
+            border: "1px solid rgba(255,255,255,0.14)",
+            fontSize: "20px",
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        >
+          {isRecording ? "■" : "🎙"}
         </button>
       </form>
     </div>
