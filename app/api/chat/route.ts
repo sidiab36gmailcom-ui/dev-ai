@@ -60,9 +60,9 @@ export async function POST(req: NextRequest) {
     const provider: Provider =
       rawProvider === "fal" || rawProvider === "openai" || rawProvider === "gemini"
         ? rawProvider
-        : mode === "image"
-        ? "fal"
-        : "gemini";
+        : mode === "text"
+        ? "gemini"
+        : "fal";
 
     const model = pickString(body, ["model", "modelId"]);
 
@@ -204,6 +204,7 @@ async function handleFalImage(prompt: string, model?: string) {
   return NextResponse.json({
     provider: "fal",
     imageUrl,
+    reply: imageUrl || "",
     raw: data,
   });
 }
