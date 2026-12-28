@@ -10,31 +10,6 @@ interface ChatMessage {
   timestamp: string;
 }
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
 export default function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -48,14 +23,13 @@ export default function Home() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoading]);
+  }, [messages, isLoading, isTranscribing]);
 
   const nowTime = () =>
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -82,7 +56,7 @@ export default function Home() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if ((!text && !attachment) || isLoading) return;
+    if ((!text && !attachment) || isLoading || isTranscribing) return;
 
     setError(null);
     setMenuOpen(false);
@@ -156,7 +130,7 @@ export default function Home() {
         body: JSON.stringify({
           mode: "transcribe",
           audioBase64,
-          audioMime: blob.type || "audio/webm",
+          audioMime: blob.type || "audio/mp4",
         }),
       });
 
@@ -182,70 +156,28 @@ export default function Home() {
   const toggleVoiceToText = async () => {
     if (isLoading || isTranscribing) return;
 
-    if (isRecording) {
-      recognitionRef.current?.stop();
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
-        recorderRef.current.stop();
-      }
+    if (isRecording && recorderRef.current) {
+      recorderRef.current.stop();
       setIsRecording(false);
       return;
     }
 
-    setError(null);
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-
-    if (SpeechRec) {
-      try {
-        const rec = new SpeechRec();
-        rec.lang = "ar-SA";
-        rec.interimResults = true;
-        rec.continuous = false;
-
-        let finalTranscript = "";
-        rec.onresult = (event) => {
-          let interim = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const chunk = event.results[i][0]?.transcript || "";
-            if (event.results[i].isFinal) {
-              finalTranscript += chunk;
-            } else {
-              interim += chunk;
-            }
-          }
-          const combined = `${finalTranscript} ${interim}`.trim();
-          if (combined) setInput(combined);
-        };
-        rec.onerror = () => {
-          setIsRecording(false);
-          setError("تعذر التعرف على الصوت في المتصفح.");
-        };
-        rec.onend = () => {
-          setIsRecording(false);
-        };
-
-        recognitionRef.current = rec;
-        rec.start();
-        setIsRecording(true);
-        return;
-      } catch {
-        // Fallback to MediaRecorder + server transcription
-      }
-    }
-
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         setError("المتصفح لا يدعم تسجيل الصوت.");
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
 
+      setError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = ["audio/mp4", "audio/webm", "audio/ogg"].find((m) =>
+        MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
@@ -253,7 +185,7 @@ export default function Home() {
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
+          type: recorder.mimeType || preferredMime || "audio/mp4",
         });
         if (blob.size > 0) {
           await transcribeAudioBlob(blob);
@@ -281,13 +213,7 @@ export default function Home() {
         position: "relative",
       }}
     >
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handlePickFile}
-        style={{ display: "none" }}
-      />
+      <input ref={imageInputRef} type="file" accept="image/*" onChange={handlePickFile} style={{ display: "none" }} />
       <input
         ref={fileInputRef}
         type="file"
@@ -341,14 +267,7 @@ export default function Home() {
                 </div>
               )}
               {msg.content && <div dir="auto">{msg.content}</div>}
-              <div
-                style={{
-                  fontSize: "10px",
-                  opacity: 0.65,
-                  textAlign: "right",
-                  marginTop: "4px",
-                }}
-              >
+              <div style={{ fontSize: "10px", opacity: 0.65, textAlign: "right", marginTop: "4px" }}>
                 {msg.timestamp}
               </div>
             </div>
@@ -432,48 +351,21 @@ export default function Home() {
           <button
             type="button"
             onClick={() => imageInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#ffffff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
+            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
           >
             رفع الصور
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#ffffff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
+            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
           >
             رفع الملفات
           </button>
           <button
             type="button"
             onClick={() => cameraInputRef.current?.click()}
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              border: "none",
-              background: "transparent",
-              color: "#ffffff",
-              textAlign: "right",
-              fontSize: "14px",
-              cursor: "pointer",
-            }}
+            style={{ padding: "10px 14px", borderRadius: "10px", border: "none", background: "transparent", color: "#fff", textAlign: "right", fontSize: "14px", cursor: "pointer" }}
           >
             الكاميرا
           </button>
