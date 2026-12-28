@@ -76,7 +76,8 @@ export default function Home() {
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        const errData = await response.json().catch(() => null);
+        throw new Error(errData?.error || `HTTP ${response.status}`);
       }
 
       const data = await response.json();
@@ -91,8 +92,12 @@ export default function Home() {
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch {
-      setError("تعذر الحصول على رد من الخادم.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "تعذر الحصول على رد من الخادم."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -103,10 +108,10 @@ export default function Home() {
   return (
     <div
       dir="ltr"
-      className="flex flex-col h-[100dvh] w-full overflow-hidden bg-[#0b141a] text-[#e9edef]"
+      className="chat-wallpaper flex flex-col h-[100dvh] w-full overflow-hidden text-[#e9edef]"
     >
       {/* Header */}
-      <header className="flex items-center gap-3 px-3 py-2.5 bg-[#111b21] border-b border-white/10 shrink-0">
+      <header className="flex items-center gap-3 px-3 py-2.5 bg-[#111b21]/95 backdrop-blur border-b border-white/10 shrink-0">
         <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#00a884] via-sky-500 to-indigo-500 flex items-center justify-center text-white font-semibold text-xs">
           AI
         </div>
@@ -157,7 +162,7 @@ export default function Home() {
         ))}
 
         {error && (
-          <div className="mx-auto max-w-md rounded-xl bg-red-950/70 border border-red-500/40 px-3 py-2 text-xs text-red-200 text-center">
+          <div className="mx-auto max-w-md rounded-xl bg-red-950/80 border border-red-500/40 px-3 py-2 text-xs text-red-200 text-center">
             {error}
           </div>
         )}
@@ -165,9 +170,9 @@ export default function Home() {
         <div ref={messagesEndRef} />
       </main>
 
-      {/* Bottom Composer Bar (WhatsApp / Meta AI style) */}
+      {/* Bottom Composer Bar */}
       <div
-        className="shrink-0 w-full bg-[#0b141a] px-2 pt-1.5"
+        className="shrink-0 w-full bg-[#0b141a]/95 px-2 pt-1.5 border-t border-white/5"
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
       >
         {attachment && (
@@ -184,16 +189,12 @@ export default function Home() {
           </div>
         )}
 
-        <form
-          onSubmit={handleSend}
-          className="flex items-center gap-2 w-full"
-        >
-          {/* Hidden file & camera inputs */}
+        <form onSubmit={handleSend} className="flex items-center gap-2 w-full">
           <input
             ref={fileInputRef}
             type="file"
             onChange={handleFileChange}
-            className="hidden"
+            style={{ display: "none" }}
           />
           <input
             ref={cameraInputRef}
@@ -201,22 +202,26 @@ export default function Home() {
             accept="image/*"
             capture="environment"
             onChange={handleFileChange}
-            className="hidden"
+            style={{ display: "none" }}
           />
 
-          {/* + button */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#aebac1] hover:bg-white/10 active:scale-95 transition"
           >
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-6 w-6"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+            >
               <path strokeLinecap="round" d="M12 5v14M5 12h14" />
             </svg>
           </button>
 
-          {/* Rounded pill input with camera icon */}
           <div className="flex flex-1 items-center rounded-full bg-[#202c33] px-3.5 h-11 border border-white/5 min-w-0">
             <input
               type="text"
@@ -232,7 +237,13 @@ export default function Home() {
               aria-label="Camera"
               className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#aebac1] hover:text-white transition"
             >
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.9">
+              <svg
+                viewBox="0 0 24 24"
+                className="h-5 w-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+              >
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -243,7 +254,6 @@ export default function Home() {
             </button>
           </div>
 
-          {/* Green circular action button (Send if text/attachment, Mic icon otherwise) */}
           <button
             type={hasContent ? "submit" : "button"}
             disabled={isLoading}
