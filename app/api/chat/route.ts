@@ -6,8 +6,13 @@ interface IncomingMessage {
 }
 
 interface ChatRequestBody {
+  mode?: string;
   message?: string;
   attachmentName?: string | null;
+  attachmentBase64?: string | null;
+  attachmentMime?: string | null;
+  audioBase64?: string | null;
+  audioMime?: string | null;
   history?: IncomingMessage[];
 }
 
@@ -25,41 +30,7 @@ export async function POST(req: NextRequest) {
     try {
       body = await req.json();
     } catch {
-      return NextResponse.json(
-        { error: "صيغة JSON في الطلب غير صالحة." },
-        { status: 400 }
-      );
-    }
-
-    const message = (body.message ?? "").trim();
-    const attachmentName = body.attachmentName ?? null;
-    const history = Array.isArray(body.history) ? body.history : [];
-
-    if (!message && !attachmentName) {
-      return NextResponse.json(
-        { error: "الرسالة أو المرفق مطلوب." },
-        { status: 400 }
-      );
-    }
-
-    const contents = history
-      .filter((item) => item && typeof item.content === "string" && item.content.trim().length > 0)
-      .slice(-20)
-      .map((item) => ({
-        role: item.role === "assistant" ? "model" : "user",
-        parts: [{ text: item.content }],
-      }));
-
-    const latestPrompt = attachmentName
-      ? `${message || "تم إرفاق ملف."}\n[اسم المرفق: ${attachmentName}]`
-      : message;
-
-    const lastItem = contents[contents.length - 1];
-    if (!lastItem || lastItem.role !== "user" || lastItem.parts[0]?.text !== latestPrompt) {
-      contents.push({
-        role: "user",
-        parts: [{ text: latestPrompt }],
-      });
+      return NextResponse.json({ error: "صيغة JSON غير صالحة." }, { status: 400 });
     }
 
     const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
@@ -67,44 +38,102 @@ export async function POST(req: NextRequest) {
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+    if (body.mode === "transcribe" && body.audioBase64) {
+      const geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: body.audioMime || "audio/mp4",
+                    data: body.audioBase64,
+                  },
+                },
+                {
+                  text: "فرّغ هذا التسجيل الصوتي إلى نص فقط بنفس لغة المتحدث دون أي شرح أو إضافات.",
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!geminiRes.ok) {
+        const errText = await geminiRes.text();
+        return NextResponse.json(
+          { error: "فشل تفريغ الصوت.", details: errText.slice(0, 400) },
+          { status: geminiRes.status }
+        );
+      }
+
+      const data = await geminiRes.json();
+      const transcript =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p: { text?: string }) => p?.text ?? "")
+          .join("")
+          .trim() || "";
+
+      return NextResponse.json({ transcript });
+    }
+
+    const message = (body.message ?? "").trim();
+    const history = Array.isArray(body.history) ? body.history : [];
+
+    const contents = history
+      .filter((m) => m && typeof m.content === "string" && m.content.trim().length > 0)
+      .slice(-20)
+      .map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      }));
+
+    const parts: Array<Record<string, unknown>> = [];
+    if (body.attachmentBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: body.attachmentMime || "application/octet-stream",
+          data: body.attachmentBase64,
+        },
+      });
+    }
+    parts.push({ text: message || "تم إرفاق ملف." });
+
+    const last = contents[contents.length - 1];
+    if (!last || last.role !== "user") {
+      contents.push({ role: "user", parts });
+    } else if (body.attachmentBase64) {
+      contents[contents.length - 1] = { role: "user", parts };
+    }
+
     const geminiRes = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents,
-        systemInstruction: {
-          parts: [
-            {
-              text: "أجب بوضوح واختصار وبنفس لغة المستخدم. إذا ذكر المستخدم اسم مرفق دون محتوى الملف، وضّح أنك بحاجة لمحتوى الملف أو نصه لتحليله.",
-            },
-          ],
-        },
-      }),
+      body: JSON.stringify({ contents }),
     });
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
       return NextResponse.json(
-        {
-          error: "فشل الاتصال بواجهة Gemini API.",
-          details: errText.slice(0, 500),
-        },
+        { error: "فشل الاتصال بواجهة Gemini API.", details: errText.slice(0, 400) },
         { status: geminiRes.status }
       );
     }
 
     const data = await geminiRes.json();
-    const reply: string =
+    const reply =
       data?.candidates?.[0]?.content?.parts
-        ?.map((part: { text?: string }) => part?.text ?? "")
+        ?.map((p: { text?: string }) => p?.text ?? "")
         .join("")
         .trim() || "لم أتمكن من توليد رد.";
 
     return NextResponse.json({ reply });
   } catch (err) {
-    const details = err instanceof Error ? err.message : "خطأ غير متوقع";
     return NextResponse.json(
-      { error: "حدث خطأ داخلي في الخادم.", details },
+      { error: err instanceof Error ? err.message : "خطأ داخلي في الخادم." },
       { status: 500 }
     );
   }
